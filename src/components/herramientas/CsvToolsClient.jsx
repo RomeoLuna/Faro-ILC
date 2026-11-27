@@ -27,6 +27,7 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { parseCsv, detectSeparator, cleanIsoDate, detectDateFormat, validateAndMap, dedupeByWoNumber, CHUNK_SIZE } from '@/lib/sapSync';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { logFaroUpdate } from '@/lib/faroUpdates';
 
 // ─── Helpers CSV ────────────────────────────────────────────────────────
 
@@ -709,6 +710,9 @@ function SyncDirecto({ fusionResult }) {
         setProgress({ done: chunkIdx, total: totalChunks });
         await new Promise((r) => setTimeout(r, 0));  // yield al event loop
       }
+
+      // Registrar la fecha de esta carga para el encabezado de los Faros.
+      await logFaroUpdate(supabase, { origen: 'Herramientas CSV · IW37N + IP24', filas: upserted });
 
       setResult({
         total: parsed.rows.length,

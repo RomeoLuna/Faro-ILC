@@ -36,6 +36,7 @@ import {
   validateAndMap,
   dedupeByWoNumber,
 } from '@/lib/sapSync';
+import { logFaroUpdate } from '@/lib/faroUpdates';
 
 export default function SapSyncPanel() {
   const router = useRouter();
@@ -232,6 +233,13 @@ export default function SapSyncPanel() {
     }
 
     // ── 4) Éxito ────────────────────────────────────────────────────────
+    // Registrar la fecha de esta carga para el encabezado de los Faros.
+    await logFaroUpdate(supabase, {
+      origen: 'Administración · IW37N',
+      filas: upserted,
+      borradas: deleted_orphans,
+    });
+
     setResult({
       total:   rows.length,
       valid:   valid.length,

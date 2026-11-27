@@ -13,16 +13,21 @@ export const dynamic = 'force-dynamic';
 
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import FaroDashboardClient from '@/components/faro/FaroDashboardClient';
+import LastUpdateBadge from '@/components/faro/LastUpdateBadge';
+import { fetchLastFaroUpdate } from '@/lib/faroUpdates';
 
 export default async function EnvasadoPage() {
   const supabase = createSupabaseServerClient();
 
-  const { data: positions, error } = await supabase
-    .from('maintenance_positions_view')
-    .select('*')
-    .eq('section', 'envasado')
-    .eq('active', true)
-    .order('pos_mtto', { ascending: true });
+  const [{ data: positions, error }, lastUpdate] = await Promise.all([
+    supabase
+      .from('maintenance_positions_view')
+      .select('*')
+      .eq('section', 'envasado')
+      .eq('active', true)
+      .order('pos_mtto', { ascending: true }),
+    fetchLastFaroUpdate(supabase),
+  ]);
 
   const rows = positions || [];
 
@@ -36,6 +41,7 @@ export default async function EnvasadoPage() {
             {rows.length} posiciones · Sección Envasado · KPIs reactivos al subset filtrado
           </p>
         </div>
+        <LastUpdateBadge update={lastUpdate} />
       </div>
 
       {/* Mensaje de error o dashboard reactivo */}

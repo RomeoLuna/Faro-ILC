@@ -30,8 +30,13 @@ import SubAreaComplianceBars from '@/components/dashboard/SubAreaComplianceBars'
 import StatusDonutChart from '@/components/dashboard/StatusDonutChart';
 import TrendLineChart from '@/components/dashboard/TrendLineChart';
 import PositionsTableClient from './PositionsTableClient';
+import { withFaroStatusAll } from '@/lib/posStatus';
 
-export default function FaroDashboardClient({ positions, section }) {
+export default function FaroDashboardClient({ positions: rawPositions, section }) {
+  // Sprint 50: el estado efectivo se calcula UNA vez aquí y lo usan todos
+  // (KPIs, barras por área, dona, tendencia y tabla) → mismos números.
+  const positions = useMemo(() => withFaroStatusAll(rawPositions), [rawPositions]);
+
   // Sprint 17 — lifted state del período
   // Sprint 49: default cambia de 'current' → 'all' porque eliminamos "Mes Actual"
   const [period, setPeriod] = useState('all');
@@ -40,9 +45,12 @@ export default function FaroDashboardClient({ positions, section }) {
   const periodFiltered = useMemo(() => {
     if (period === 'all') return positions;
     const [start, end] = periodRange(period);
-    return positions.filter(
-      (p) => p.next_sap_date && inRange(p.next_sap_date, start, end)
-    );
+    // Sprint 50: se filtra por la fecha que manda (próxima OT SAP o, si no
+    // hay, NOTI + frecuencia) — la misma con la que se calcula el estado.
+    return positions.filter((p) => {
+      const due = p._faro?.dueIso || p.next_sap_date;
+      return due && inRange(due, start, end);
+    });
   }, [positions, period]);
 
   // Subset filtrado por la tabla (search + área + estado) → alimenta a los charts esclavos

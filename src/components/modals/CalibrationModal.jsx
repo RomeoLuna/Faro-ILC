@@ -9,7 +9,7 @@
 //      autenticado que ya no existe tras Sprint 21).
 //   ✅ Tipo de sensor / medidor como pestañas con 9 opciones del HTML
 //      (Temperatura, Presión, Conductividad, Oxígeno, Turbidez, CO2, Alcohol,
-//      pH/ORP, Medidor de Flujo). Cambia las unidades dinámicamente.
+//      pH/ORP, Medidor de Flujo, Peso, Posición). Cambia las unidades dinámicamente.
 //   ✅ Supervisores incluyen 6 personas (4 existentes + Roberto, Dubla).
 //   ✅ Nuevo campo "Certificado de Patrón" (mapea a pattern_cert_id ya
 //      existente en schema).

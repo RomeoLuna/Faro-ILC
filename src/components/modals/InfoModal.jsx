@@ -11,6 +11,7 @@
 // =========================================================================
 
 import { useEffect, useState } from 'react';
+import { withFaroStatus, describePosStatus, formatShortDate } from '@/lib/posStatus';
 
 // Helper local: formateo de fecha ISO → "DD Mes YYYY"
 function formatDate(iso) {
@@ -41,11 +42,13 @@ export default function InfoModal() {
 
   if (!open || !position) return null;
 
-  const p = position;
+  // Sprint 50: estado efectivo del Faro (idempotente si ya viene calculado)
+  const p = withFaroStatus(position);
+  const st = { ...describePosStatus(p), faro: p._faro };
 
   // Semáforo de estado
   const statusMeta = {
-    VENCIDO:         { label: 'Vencido',            cls: 'bg-brand-failSoft text-brand-fail border-brand-fail/30' },
+    VENCIDO:         { label: st.freqOverdue ? 'Vencido (frecuencia)' : 'Vencido', cls: 'bg-brand-failSoft text-brand-fail border-brand-fail/30' },
     PROXIMO_7:       { label: 'Próximo a vencer',   cls: 'bg-brand-warnSoft text-amber-700 border-brand-warn/30' },
     VIGENTE:         { label: 'Vigente',            cls: 'bg-brand-passSoft text-brand-pass border-brand-pass/30' },
     NUNCA_CALIBRADO: { label: 'Nunca calibrado',    cls: 'bg-neutral-200 text-neutral-700 border-neutral-300' },
@@ -95,11 +98,17 @@ export default function InfoModal() {
               }`}></span>
               {statusMeta.label}
             </span>
-            {p.days_remaining != null && (
-              <span className="text-[11.5px] text-neutral-500">
-                {p.days_remaining >= 0
-                  ? `Vence en ${p.days_remaining} d`
-                  : `Atraso: ${Math.abs(p.days_remaining)} d`}
+            {/* Sprint 50: días según la misma regla del Faro (lib/posStatus) */}
+            {st.hint && (
+              <span className={`text-[12px] font-semibold ${
+                st.tone === 'fail' ? 'text-brand-fail' : st.tone === 'warn' ? 'text-amber-700' : 'text-neutral-600'
+              }`}>
+                {st.hint}
+              </span>
+            )}
+            {st.faro?.freqExceeded && (
+              <span className="text-[11.5px] text-amber-700">
+                ⚠ Frecuencia superada el {formatShortDate(st.faro.freqDueIso)} — SAP programó la próxima OT más adelante
               </span>
             )}
           </div>

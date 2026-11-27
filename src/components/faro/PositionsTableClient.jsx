@@ -9,7 +9,11 @@
 //   • Filtros en cascada Área → Sub-área.
 //   • SapDateCell genérico para las 4 columnas de fechas SAP.
 //
-// CAMBIO Sprint 18 — única regla de negocio añadida:
+// Sprint 50: la regla de estado vive en lib/posStatus (computeFaroStatus).
+//   Orden por defecto = urgencia (más atrasado → vence más lejos) y cada
+//   fila muestra los días ("Vencido hace N días" / "Vence en N días").
+//
+// (Histórico) CAMBIO Sprint 18:
 //   Si han pasado más meses desde `last_noti_date` que los permitidos por
 //   `frequency_months`, la POS se considera VENCIDA por antigüedad técnica,
 //   independientemente del status SAP. Se aplica ANTES de:
@@ -20,6 +24,12 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import RowActions from './RowActions';
+import { withFaroStatusAll, daysText, formatShortDate } from '@/lib/posStatus';
+
+// Sprint 50: el estado y los días salen de lib/posStatus (misma regla en
+// tabla, KPIs, barras, dona, backlog, etiquetas y QR). Orden por defecto:
+// del más atrasado al que vence más lejos.
+const DEFAULT_SORT = { key: 'status', dir: 'asc' };
 
 // ─── Constantes ─────────────────────────────────────────────────────────
 const MESES_ABR = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -27,7 +37,7 @@ const MESES_ABR = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep'
 const STATUS_OPTIONS = [
   { value: 'VIGENTE',         label: 'Vigente' },
   { value: 'PROXIMO_7',       label: 'Próximo a vencer' },
-  { value: 'VENCIDO',         label: 'Vencido (backlog SAP)' },
+  { value: 'VENCIDO',         label: 'Vencido' },
   { value: 'NUNCA_CALIBRADO', label: 'Vigente (sin OT próxima)' },
 ];
 
@@ -68,81 +78,49 @@ function primaryStatusToken(status) {
   return status.trim().slice(0, 4).replace(/\.$/, '');
 }
 
-// ─── Validación de frecuencia técnica (Sprint 18) ───────────────────────
-// Compara la ÚLTIMA NOTIFICACIÓN EFECTIVA (last_noti_date, status %NOTI%)
-// contra la frecuencia permitida (frequency_months).
-//
-// Regla: si hoy > last_noti_date + frequency_months, la POS está VENCIDA
-// por antigüedad técnica, aunque SAP muestre la OT como CTEC.
-function isFreqOverdue(lastNotiDate, frequencyMonths) {
-  if (!lastNotiDate || !frequencyMonths) return false;
-  const last = parseLocalDate(lastNotiDate);
-  if (!last) return false;
-  const due = new Date(last);
-  due.setMonth(due.getMonth() + Number(frequencyMonths));
-  return Date.now() > due.getTime();
-}
-
-// Status efectivo del faro:
-//   - Si isFreqOverdue(last_noti_date, frequency_months) → 'VENCIDO' (override
-//     duro sobre el status SAP-driven, aunque la OT esté en CTEC).
-//   - En cualquier otro caso respetamos el status SAP-driven que viene
-//     de la vista maintenance_positions_view.
-function effectiveStatus(p) {
-  if (isFreqOverdue(p.last_noti_date, p.frequency_months)) return 'VENCIDO';
-  return p.status;
-}
-
-function statusBadgeProps(status, daysRemaining, lastSapDateExtrema, freqOverdue) {
-  // Sprint 18: cuando el VENCIDO viene del override por frecuencia técnica
-  // (no del backlog SAP), distinguimos el label para que el usuario sepa
-  // que la causa es la antigüedad de la última NOTI, no una OT abierta atrasada.
-  if (status === 'VENCIDO' && freqOverdue) {
-    return {
-      cls:   'bg-brand-failSoft text-brand-fail',
-      dot:   'bg-brand-fail',
-      label: 'Vencido (frecuencia)',
-      hint:  'Última NOTI supera la frecuencia técnica',
-    };
-  }
+function statusBadgeProps(status, faro, lastSapDateExtrema) {
+  const days = faro?.days ?? null;
+  const dt   = daysText(days);
+  const freqOverdue = status === 'VENCIDO' && faro?.source === 'frecuencia';
 
   switch (status) {
-    case 'VIGENTE':
+    case 'VENCIDO':
       return {
-        cls:   'bg-brand-passSoft text-brand-pass',
-        dot:   'bg-brand-pass',
-        label: 'Vigente',
-        hint:  daysRemaining != null ? `Vence en ${daysRemaining} d` : null,
+        cls:   'bg-brand-failSoft text-brand-fail',
+        dot:   'bg-brand-fail',
+        label: freqOverdue ? 'Vencido (frecuencia)' : 'Vencido',
+        days:  dt,
+        daysCls: 'text-brand-fail font-bold',
+        hint:  freqOverdue
+          ? `Sin OT próxima en SAP · NOTI + frec. venció ${formatShortDate(faro.dueIso)}`
+          : faro?.dueIso ? `OT SAP del ${formatShortDate(faro.dueIso)} sin cerrar` : null,
       };
     case 'PROXIMO_7':
       return {
         cls:   'bg-brand-warnSoft text-amber-700',
         dot:   'bg-brand-warn',
         label: 'Próximo a vencer',
-        hint:  daysRemaining != null ? `Vence en ${daysRemaining} d` : null,
+        days:  dt,
+        daysCls: 'text-amber-700 font-bold',
+        hint:  faro?.source === 'frecuencia' ? 'Sin OT próxima en SAP (NOTI + frecuencia)' : null,
       };
-    case 'VENCIDO':
-      return {
-        cls:   'bg-brand-failSoft text-brand-fail',
-        dot:   'bg-brand-fail',
-        label: 'Vencido',
-        hint:  daysRemaining != null ? `Atraso ${Math.abs(daysRemaining)} d` : null,
-      };
+    case 'VIGENTE':
     case 'NUNCA_CALIBRADO':
-      // Sprint 41: cuando no hay OT abierta, la POS ya está al día (nada
-      // por vencer). Mostrarla como Vigente igual que VIGENTE — la columna
-      // PRÓXIMA (SAP) es la que indica si hay OT abierta o liberada.
+      // Sprint 41: cuando no hay OT abierta, la POS ya está al día.
       return {
         cls:   'bg-brand-passSoft text-brand-pass',
         dot:   'bg-brand-pass',
         label: 'Vigente',
-        hint:  lastSapDateExtrema ? `Última ext. ${formatDate(lastSapDateExtrema)}` : null,
+        days:  dt,
+        daysCls: 'text-neutral-600 font-semibold',
+        hint:  !dt && lastSapDateExtrema ? `Última ext. ${formatDate(lastSapDateExtrema)}` : null,
       };
     default:
       return {
         cls:   'bg-neutral-200 text-neutral-600',
         dot:   'bg-neutral-500',
         label: 'Pendiente',
+        days:  null,
         hint:  null,
       };
   }
@@ -168,7 +146,14 @@ function matchesQuery(position, q) {
 
 function sortValue(position, key) {
   if (key === 'area')          return ((position.area || '') + (position.sub_area || '')).toLowerCase();
-  if (key === 'status')        return STATUS_RANK[position.status] ?? 99;
+  if (key === 'status') {
+    // Sprint 50: urgencia = días hasta el vencimiento (negativo = atraso).
+    // Más atrasado primero → próximos → los que vencen más lejos.
+    // Sin fecha calculable al final; empate → por rango de estado.
+    const d = position._faro?.days;
+    const rank = STATUS_RANK[position.status] ?? 9;
+    return d == null ? 1e7 + rank : d * 10 + rank;
+  }
   if (key === 'next_sap_date') return position.next_sap_date || null;
   return null;
 }
@@ -204,23 +189,34 @@ function SortHeader({ label, sortKey, current, onClick, align = 'left' }) {
   );
 }
 
-function StatusBadge({ status, daysRemaining, lastSapDateExtrema, freqOverdue }) {
-  const badge = statusBadgeProps(status, daysRemaining, lastSapDateExtrema, freqOverdue);
+function StatusBadge({ status, faro, lastSapDateExtrema }) {
+  const badge = statusBadgeProps(status, faro, lastSapDateExtrema);
 
   return (
-    <div className="flex flex-col gap-1 w-fit">
+    <div className="flex flex-col gap-1 w-fit max-w-[190px]">
       <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold w-fit ${badge.cls}`}>
         <span className={`w-1.5 h-1.5 rounded-full ${badge.dot}`}></span>
         {badge.label}
       </span>
+      {badge.days && (
+        <span className={`text-[11.5px] px-1 ${badge.daysCls}`}>{badge.days}</span>
+      )}
       {badge.hint && (
-        <span className="text-[10.5px] text-neutral-500 italic px-1">{badge.hint}</span>
+        <span className="text-[10.5px] text-neutral-500 italic px-1 leading-snug">{badge.hint}</span>
+      )}
+      {faro?.freqExceeded && (
+        <span
+          className="text-[10.5px] text-amber-700 px-1 leading-snug"
+          title="La última NOTI + la frecuencia configurada ya pasó, pero SAP tiene la próxima OT programada más adelante. Revisar la frecuencia de la POS o adelantar la OT."
+        >
+          ⚠ Frecuencia superada el {formatShortDate(faro.freqDueIso)}
+        </span>
       )}
     </div>
   );
 }
 
-function SapDateCell({ dateIso, woNumber, sapStatus, isFutureAlert = false, freqOverdue = false }) {
+function SapDateCell({ dateIso, woNumber, sapStatus, isFutureAlert = false, freqOverdue = false, freqWarn = false }) {
   if (!dateIso && !woNumber) return <span className="text-neutral-400">—</span>;
 
   const code = primaryStatusToken(sapStatus);
@@ -232,10 +228,12 @@ function SapDateCell({ dateIso, woNumber, sapStatus, isFutureAlert = false, freq
         <span className={`font-semibold ${isFutureAlert || freqOverdue ? 'text-brand-fail' : 'text-neutral-800'}`}>
           {dateStr || <span className="text-neutral-400 font-normal">—</span>}
         </span>
-        {freqOverdue && (
+        {(freqOverdue || freqWarn) && (
           <span
-            title="Vencido por frecuencia técnica: hoy > (last_noti_date + frequency_months)"
-            className="text-brand-fail inline-flex"
+            title={freqOverdue
+              ? 'Vencido por frecuencia técnica: hoy > (última NOTI + frecuencia) y no hay OT próxima en SAP'
+              : 'Frecuencia técnica superada, pero SAP tiene la próxima OT programada más adelante'}
+            className={`${freqOverdue ? 'text-brand-fail' : 'text-amber-600'} inline-flex`}
           >
             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
               <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
@@ -267,7 +265,7 @@ export default function PositionsTableClient({ positions, section, onFilteredCha
   const [areaFilter, setAreaFilter]       = useState('');
   const [subAreaFilter, setSubAreaFilter] = useState('');
   const [statusFilter, setStatusFilter]   = useState('');
-  const [sort, setSort]                   = useState({ key: null, dir: 'asc' });
+  const [sort, setSort]                   = useState(DEFAULT_SORT);
 
   // Sprint 42: ancho editable de la columna "Equipo / Descripción" (persistido en localStorage)
   const [equipoWidth, setEquipoWidth]     = useState(260);
@@ -305,18 +303,16 @@ export default function PositionsTableClient({ positions, section, onFilteredCha
     document.body.style.cursor = 'col-resize';
   }
 
-  // ── Enriched: aplica el override de frecuencia técnica antes que nada ──
-  // Cada fila gana:
-  //   _freqOverdue : boolean   ¿se disparó la regla last_noti_date + freq?
-  //   status       : reemplazado por effectiveStatus(p) para que todos los
-  //                  consumidores aguas abajo (filtros, sort, KPIs,
-  //                  ComplianceChart, StatusDonutChart, TrendLineChart)
-  //                  vean exactamente el mismo veredicto.
+  // ── Enriched: estado efectivo del Faro (Sprint 50, lib/posStatus) ──
+  // Normalmente ya viene calculado desde FaroDashboardClient / BacklogPanel
+  // (withFaroStatus es idempotente). Cada fila trae:
+  //   _faro        : { key, source, dueIso, days, freqDueIso, freqExceeded }
+  //   _freqOverdue : vencida por frecuencia (sin OT próxima en SAP)
+  //   status       : estado del Faro (el de la vista queda en _viewStatus)
   const enriched = useMemo(
-    () => positions.map((p) => ({
+    () => withFaroStatusAll(positions).map((p) => ({
       ...p,
-      _freqOverdue: isFreqOverdue(p.last_noti_date, p.frequency_months),
-      status:       effectiveStatus(p),
+      _freqOverdue: p._faro?.key === 'VENCIDO' && p._faro?.source === 'frecuencia',
     })),
     [positions]
   );
@@ -380,13 +376,14 @@ export default function PositionsTableClient({ positions, section, onFilteredCha
   }
 
   // ── Limpieza global de filtros ───────────────────────────────────────
-  const hasFilters = !!(query || areaFilter || subAreaFilter || statusFilter || sort.key);
+  const isDefaultSort = sort.key === DEFAULT_SORT.key && sort.dir === DEFAULT_SORT.dir;
+  const hasFilters = !!(query || areaFilter || subAreaFilter || statusFilter || !isDefaultSort);
   function clearAll() {
     setQuery('');
     setAreaFilter('');
     setSubAreaFilter('');
     setStatusFilter('');
-    setSort({ key: null, dir: 'asc' });
+    setSort(DEFAULT_SORT);
   }
 
   // Cambio de Área → resetea la sub-área (cascada)
@@ -516,9 +513,8 @@ export default function PositionsTableClient({ positions, section, onFilteredCha
                 <div className="shrink-0">
                   <StatusBadge
                     status={p.status}
-                    daysRemaining={p.days_remaining}
+                    faro={p._faro}
                     lastSapDateExtrema={p.last_sap_date_extrema}
-                    freqOverdue={freqOverdue}
                   />
                 </div>
               </div>
@@ -602,7 +598,7 @@ export default function PositionsTableClient({ positions, section, onFilteredCha
                 <SortHeader label="Próxima (SAP)" sortKey="next_sap_date" current={sort} onClick={toggleSort} />
               </th>
               <th className="px-3 py-3">
-                <SortHeader label="Estado" sortKey="status" current={sort} onClick={toggleSort} />
+                <SortHeader label="Estado / Días" sortKey="status" current={sort} onClick={toggleSort} />
               </th>
               <th className="px-3 py-3 font-bold text-[10.5px] uppercase tracking-wider text-neutral-700 text-right">Acciones</th>
             </tr>
@@ -649,6 +645,7 @@ export default function PositionsTableClient({ positions, section, onFilteredCha
                       woNumber={p.last_closed_wo}
                       sapStatus={p.last_sap_status}
                       freqOverdue={freqOverdue}
+                      freqWarn={!!p._faro?.freqExceeded}
                     />
                   </td>
 
@@ -684,9 +681,8 @@ export default function PositionsTableClient({ positions, section, onFilteredCha
                   <td className="px-3 py-3">
                     <StatusBadge
                       status={p.status}
-                      daysRemaining={p.days_remaining}
+                      faro={p._faro}
                       lastSapDateExtrema={p.last_sap_date_extrema}
-                      freqOverdue={freqOverdue}
                     />
                   </td>
 

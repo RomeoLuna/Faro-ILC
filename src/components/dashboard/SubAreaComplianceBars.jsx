@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { PERIODS, periodRange, inRange, periodLabel } from '@/lib/periodRange';
+import { withFaroStatusAll } from '@/lib/posStatus';
 
 function bucketOf(status) {
   if (status === 'VENCIDO')                                return 'rojo';
@@ -23,7 +24,8 @@ function bucketOf(status) {
 function keepByPeriod(p, period) {
   if (period === 'all') return true;
   const [start, end] = periodRange(period);
-  return p.next_sap_date && inRange(p.next_sap_date, start, end);
+  const due = p._faro?.dueIso || p.next_sap_date; // Sprint 50
+  return due && inRange(due, start, end);
 }
 
 function bucketKey(p, section) {
@@ -57,15 +59,16 @@ export default function SubAreaComplianceBars({ positions, section, period, setP
       const supabase = createSupabaseBrowserClient();
       const { data } = await supabase
         .from('maintenance_positions_view')
-        .select('pos_mtto, area_name, area, sub_area, section, status, next_sap_date')
+        .select('pos_mtto, area_name, area, sub_area, section, status, next_sap_date, last_noti_date, frequency_months')
         .eq('active', true);
-      if (!cancelled && data) setPlantaAll(data);
+      // Sprint 50: mismo estado efectivo que la tabla y los KPIs.
+      if (!cancelled && data) setPlantaAll(withFaroStatusAll(data));
     })();
     return () => { cancelled = true; };
   }, []);
 
   const subsetSection = useMemo(
-    () => positions.filter((p) => keepByPeriod(p, period)),
+    () => withFaroStatusAll(positions).filter((p) => keepByPeriod(p, period)),
     [positions, period]
   );
 
@@ -160,7 +163,7 @@ export default function SubAreaComplianceBars({ positions, section, period, setP
 
         <div className="mt-5 pt-3 border-t border-neutral-100 flex items-center gap-5 flex-wrap text-[11.5px]">
           <LegendDot color="bg-brand-pass" label="Vigentes" />
-          <LegendDot color="bg-brand-warn" label="Próximas a vencer (30d)" />
+          <LegendDot color="bg-brand-warn" label="Próximas a vencer" />
           <LegendDot color="bg-brand-fail" label="Vencidas" />
           <span className="text-neutral-400 ml-auto text-[10.5px]">
             El selector de período filtra también la tabla de abajo.

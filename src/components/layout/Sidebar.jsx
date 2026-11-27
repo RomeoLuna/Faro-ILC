@@ -17,27 +17,30 @@
 //   /certificados, /catalogos, /admin → mantiene la última (default envasado)
 // =========================================================================
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import SectionSwitcher from './SectionSwitcher';
 import { useUser } from '@/components/auth/UserProvider';
+import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { withFaroStatusAll } from '@/lib/posStatus';
 
 // Mapas de navegación por sección. Centralizados aquí para que agregar
 // nuevas páginas sea un solo edit.
 const NAV = {
   envasado: [
-    { href: '/envasado',            label: 'Faro Envasado',     badge: { text: '86', tone: 'env' } },
-    { href: '/envasado/backlog',    label: 'Backlog y Alertas', badge: { text: '4',  tone: 'fail' } },
+    { href: '/envasado',            label: 'Faro Envasado',     badge: { count: 'total',   tone: 'env' } },
+    { href: '/envasado/backlog',    label: 'Backlog y Alertas', badge: { count: 'backlog' } },
     { href: '/envasado/cronograma', label: 'Cronograma', badge: { text: 'NEW', tone: 'amber' } },
   ],
   ingenieria: [
-    { href: '/ingenieria',            label: 'Faro Ingeniería',      badge: { text: '132', tone: 'eng' } },
-    { href: '/ingenieria/backlog',    label: 'Backlog Ingeniería',   badge: { text: '7',   tone: 'warn' } },
+    { href: '/ingenieria',            label: 'Faro Ingeniería',      badge: { count: 'total',   tone: 'eng' } },
+    { href: '/ingenieria/backlog',    label: 'Backlog Ingeniería',   badge: { count: 'backlog' } },
     { href: '/ingenieria/tendencias', label: 'Tendencias por Sensor' },
   ],
   calidad: [
-    { href: '/calidad',            label: 'Faro Calidad',        badge: { text: '271', tone: 'qual' } },
-    { href: '/calidad/backlog',    label: 'Backlog Calidad',     badge: { text: '',    tone: 'warn' } },
+    { href: '/calidad',            label: 'Faro Calidad',        badge: { count: 'total',   tone: 'qual' } },
+    { href: '/calidad/backlog',    label: 'Backlog Calidad',     badge: { count: 'backlog' } },
     { href: '/calidad/cronograma', label: 'Cronograma Calidad',  badge: { text: 'NEW', tone: 'amber' } },
   ],
 };
@@ -75,7 +78,9 @@ function NavLink({ href, label, badge, exact = false }) {
       }`}
     >
       <span>{label}</span>
-      {badge && <span className={badgeClass(badge.tone)}>{badge.text}</span>}
+      {badge && badge.text !== '' && badge.text != null && (
+        <span className={badgeClass(badge.tone)} title={badge.title || undefined}>{badge.text}</span>
+      )}
     </Link>
   );
 }
@@ -115,13 +120,65 @@ function AdminNavLink({ href, label }) {
   );
 }
 
+// ─── Contadores dinámicos (Sprint 51) ───────────────────────────────────
+// Antes los números del menú estaban escritos fijos (86, 4, 132, 7, 271).
+// Ahora se calculan con la MISMA regla del Faro (lib/posStatus):
+//   total   = POS activas de la sección
+//   backlog = Vencidas + Próximas a vencer (lo que muestra la página Backlog)
+// Se recalcula al cambiar de sección y cada 5 minutos.
+function useSectionCounts(section) {
+  const [counts, setCounts] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const supabase = createSupabaseBrowserClient();
+
+    async function load() {
+      const { data, error } = await supabase
+        .from('maintenance_positions_view')
+        .select('section, status, next_sap_date, last_noti_date, frequency_months')
+        .eq('section', section)
+        .eq('active', true);
+      if (cancelled) return;
+      if (error || !data) { setCounts(null); return; }
+      const rows = withFaroStatusAll(data);
+      const vencidos = rows.filter((p) => p.status === 'VENCIDO').length;
+      const proximos = rows.filter((p) => p.status === 'PROXIMO_7').length;
+      setCounts({ total: rows.length, vencidos, proximos });
+    }
+
+    load();
+    const t = setInterval(load, 5 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [section]);
+
+  return counts;
+}
+
+function resolveBadge(badge, counts) {
+  if (!badge || !badge.count) return badge;
+  if (!counts) return null; // cargando → sin número (mejor nada que uno falso)
+  if (badge.count === 'total') {
+    return { text: String(counts.total), tone: badge.tone };
+  }
+  // backlog
+  const n = counts.vencidos + counts.proximos;
+  if (n === 0) return null;
+  return {
+    text: String(n),
+    tone: counts.vencidos > 0 ? 'fail' : 'warn',
+    title: `${counts.vencidos} vencida${counts.vencidos !== 1 ? 's' : ''} · ${counts.proximos} próxima${counts.proximos !== 1 ? 's' : ''} a vencer`,
+  };
+}
+
 export default function Sidebar() {
   const pathname = usePathname();
   // Sprint 36: 3 secciones — detección por prefijo de ruta.
   let section = 'envasado';
   if (pathname.startsWith('/ingenieria')) section = 'ingenieria';
   else if (pathname.startsWith('/calidad')) section = 'calidad';
-  const links = NAV[section];
+  const counts = useSectionCounts(section);
+  const links = NAV[section].map((l) => ({ ...l, badge: resolveBadge(l.badge, counts) }));
 
   // Lectura del profile para gating del bloque Admin
   const ctx = useUser();

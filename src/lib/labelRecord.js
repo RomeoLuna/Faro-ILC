@@ -28,7 +28,7 @@
 //   • Fuera de servicio manda sobre todo: "NO USAR".
 // =========================================================================
 
-import { describePosStatus, freqDueDate, parseLocalDate } from './posStatus';
+import { describePosStatus, computeFaroStatus, freqDueDate, parseLocalDate } from './posStatus';
 
 export const RESULT_OPTIONS = [
   { value: 'PASS',        label: 'Aprobado',           short: 'APROBADO',           tone: 'pass' },
@@ -105,7 +105,8 @@ export function faroRecord(pos, lastEvent = null) {
     result:      ev?.result && resultInfo(ev.result) ? ev.result : null,
     sapWo:       ev?.sap_wo || pos.last_noti_wo || null,
     certUrl:     ev ? (ev.external_cert_pdf_url || ev.certificate_url || null) : null,
-    nextDate:    freqDueDate(pos.last_noti_date, pos.frequency_months) || toDate(pos.next_sap_date),
+    // Sprint 50: misma fecha que manda en el Faro (próxima OT SAP; si no hay, NOTI + frecuencia)
+    nextDate:    toDate((pos._faro || computeFaroStatus(pos)).dueIso) || freqDueDate(pos.last_noti_date, pos.frequency_months),
     notes:       null,
     hasFaroCert: !!ev,
   };

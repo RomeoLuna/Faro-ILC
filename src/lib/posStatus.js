@@ -1,16 +1,35 @@
 // lib/posStatus.js
 // =========================================================================
-// ESTADO EFECTIVO DE UNA POS — compartido entre Faro, Etiquetas y /qr/[id]
+// ESTADO EFECTIVO DE UNA POS — ÚNICA FUENTE DE VERDAD (Sprint 50)
 // -------------------------------------------------------------------------
-// Misma regla que PositionsTableClient.jsx (Sprint 18):
-//   • Si hoy > last_noti_date + frequency_months → VENCIDO por frecuencia,
-//     aunque SAP muestre la OT como CTEC.
-//   • Si no, se respeta el status que calcula maintenance_positions_view
-//     (VIGENTE | PROXIMO_7 | VENCIDO | NUNCA_CALIBRADO).
+// Lo usan TODOS: tabla del Faro, KPIs, barras de cumplimiento, dona,
+// tendencia, Backlog, ficha Info, Etiquetas y la página pública /qr/[id].
+// Antes cada pantalla contaba distinto (la tabla aplicaba la regla de
+// frecuencia y las barras no), por eso los KPIs decían 6 vencidos y la
+// gráfica 0.
 //
-// Vive aparte (sin 'use client') para poder usarse tanto en Server
-// Components (página pública del QR) como en Client Components.
+// REGLA (Sprint 50):
+//   1. Si la POS tiene próxima OT programada en SAP (next_sap_date):
+//        manda SAP. Vence en esa fecha.
+//        • Si además la última NOTI + frecuencia ya pasó, NO se marca
+//          vencida: se deja un aviso "frecuencia superada" para revisar
+//          la frecuencia configurada o adelantar la OT.
+//   2. Si NO hay próxima OT en SAP:
+//        vence en última NOTI + frecuencia (frecuencia técnica).
+//        • pasada esa fecha → VENCIDO (frecuencia)
+//        • dentro de 7 días → PROXIMO_7
+//   3. Sin próxima OT ni frecuencia/NOTI → se respeta la vista.
+//
+// Los días se calculan con la fecha de HOY en El Salvador, igual en el
+// servidor (Netlify corre en UTC) y en el navegador.
+//
+// Sin 'use client': sirve en Server y Client Components.
 // =========================================================================
+
+const TZ = 'America/El_Salvador';
+const DAY_MS = 86400000;
+export const PROXIMO_DIAS = 7;
+const MESES_ABR = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
 export function parseLocalDate(iso) {
   if (!iso) return null;
@@ -24,57 +43,165 @@ export function parseLocalDate(iso) {
   return isNaN(d.getTime()) ? null : d;
 }
 
-/** Fecha en que vence la frecuencia técnica: última NOTI + N meses. */
+// ─── Fechas como "número de día" (sin horas ni zona horaria) ────────────
+function ymdParts(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function dayNumber(y, m, d) {
+  return Math.round(Date.UTC(y, m - 1, d) / DAY_MS);
+}
+
+function dayNumberFromIso(iso) {
+  const p = ymdParts(iso);
+  return p ? dayNumber(p[0], p[1], p[2]) : null;
+}
+
+/** Hoy (El Salvador) como número de día. */
+export function todayDayNumber() {
+  const s = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  return dayNumberFromIso(s);
+}
+
+/** Suma meses respetando fin de mes (31 Ago + 6M = 28/29 Feb). */
+function addMonthsIso(iso, months) {
+  const p = ymdParts(iso);
+  const n = Number(months);
+  if (!p || !Number.isFinite(n) || n <= 0) return null;
+  const total = p[0] * 12 + (p[1] - 1) + n;
+  const y = Math.floor(total / 12);
+  const m = (total % 12) + 1;
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const d = Math.min(p[2], last);
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/** "02 Nov 2026" */
+export function formatShortDate(iso) {
+  const p = ymdParts(iso);
+  if (!p) return '—';
+  return `${String(p[2]).padStart(2, '0')} ${MESES_ABR[p[1] - 1]} ${p[0]}`;
+}
+
+/** Fecha (ISO) en que vence la frecuencia técnica: última NOTI + N meses. */
+export function freqDueIso(lastNotiDate, frequencyMonths) {
+  return addMonthsIso(lastNotiDate, frequencyMonths);
+}
+
+/** Igual que freqDueIso pero como Date local (compatibilidad). */
 export function freqDueDate(lastNotiDate, frequencyMonths) {
-  const last = parseLocalDate(lastNotiDate);
-  if (!last || !frequencyMonths) return null;
-  const due = new Date(last);
-  due.setMonth(due.getMonth() + Number(frequencyMonths));
-  return due;
+  const iso = freqDueIso(lastNotiDate, frequencyMonths);
+  return iso ? parseLocalDate(iso) : null;
 }
 
 export function isFreqOverdue(lastNotiDate, frequencyMonths) {
-  const due = freqDueDate(lastNotiDate, frequencyMonths);
-  return due ? Date.now() > due.getTime() : false;
+  const iso = freqDueIso(lastNotiDate, frequencyMonths);
+  if (!iso) return false;
+  return dayNumberFromIso(iso) < todayDayNumber();
+}
+
+/**
+ * Calcula el estado efectivo de la POS.
+ * @param {object} p fila de maintenance_positions_view
+ * @returns {{
+ *   key: 'VENCIDO'|'PROXIMO_7'|'VIGENTE'|'NUNCA_CALIBRADO'|string,
+ *   source: 'sap'|'frecuencia'|'vista',
+ *   dueIso: string|null,     // fecha en que vence (la que manda)
+ *   days: number|null,       // días hasta dueIso (negativo = atraso)
+ *   freqDueIso: string|null, // última NOTI + frecuencia
+ *   freqExceeded: boolean,   // frecuencia superada pero SAP tiene OT futura
+ * }}
+ */
+export function computeFaroStatus(p, today = todayDayNumber()) {
+  const viewStatus = p?._viewStatus ?? p?.status ?? null;
+  const fDue = freqDueIso(p?.last_noti_date, p?.frequency_months);
+  const fDays = fDue ? dayNumberFromIso(fDue) - today : null;
+  const sapDay = dayNumberFromIso(p?.next_sap_date);
+
+  // 1) Hay próxima OT en SAP → manda SAP
+  if (sapDay != null) {
+    const days = sapDay - today;
+    let key;
+    if (days < 0 || viewStatus === 'VENCIDO') key = 'VENCIDO';
+    else if (days <= PROXIMO_DIAS || viewStatus === 'PROXIMO_7') key = 'PROXIMO_7';
+    else key = 'VIGENTE';
+    return {
+      key, source: 'sap',
+      dueIso: String(p.next_sap_date).slice(0, 10),
+      days,
+      freqDueIso: fDue,
+      freqExceeded: fDays != null && fDays < 0,
+    };
+  }
+
+  // 2) Sin próxima OT → frecuencia técnica
+  if (fDue) {
+    const key = fDays < 0 ? 'VENCIDO' : fDays <= PROXIMO_DIAS ? 'PROXIMO_7' : 'VIGENTE';
+    return { key, source: 'frecuencia', dueIso: fDue, days: fDays, freqDueIso: fDue, freqExceeded: false };
+  }
+
+  // 3) Sin datos para calcular → lo que diga la vista
+  return { key: viewStatus, source: 'vista', dueIso: null, days: null, freqDueIso: null, freqExceeded: false };
+}
+
+/**
+ * Agrega a la fila el estado efectivo. `status` queda con el estado del
+ * Faro (para filtros/gráficas) y `_viewStatus` guarda el de la vista.
+ * Es idempotente: si ya viene enriquecida, no la recalcula.
+ */
+export function withFaroStatus(p, today = todayDayNumber()) {
+  if (!p || p._faro) return p;
+  const st = computeFaroStatus(p, today);
+  return { ...p, _viewStatus: p.status, _faro: st, status: st.key };
+}
+
+export function withFaroStatusAll(rows) {
+  const today = todayDayNumber();
+  return (rows || []).map((p) => withFaroStatus(p, today));
+}
+
+/** "Vencido hace 5 días" / "Vence hoy" / "Vence en 3 días". */
+export function daysText(days) {
+  if (days == null) return null;
+  if (days < 0) {
+    const n = Math.abs(days);
+    return `Vencido hace ${n} ${n === 1 ? 'día' : 'días'}`;
+  }
+  if (days === 0) return 'Vence hoy';
+  return `Vence en ${days} ${days === 1 ? 'día' : 'días'}`;
 }
 
 /**
  * Devuelve el estado efectivo + textos y tono listos para pintar.
  * @param {object|null} pos  fila de maintenance_positions_view
- * @returns {{ key: string, label: string, tone: 'pass'|'warn'|'fail'|'neutral', hint: string|null, freqOverdue: boolean }}
  */
 export function describePosStatus(pos) {
   if (!pos) {
-    return { key: 'SIN_DATOS', label: 'Sin datos', tone: 'neutral', hint: null, freqOverdue: false };
+    return { key: 'SIN_DATOS', label: 'Sin datos', tone: 'neutral', hint: null, freqOverdue: false, days: null };
   }
-  const freqOverdue = isFreqOverdue(pos.last_noti_date, pos.frequency_months);
-  const key = freqOverdue ? 'VENCIDO' : pos.status;
-  const dr = pos.days_remaining;
+  const st = pos._faro || computeFaroStatus(pos);
+  const freqOverdue = st.key === 'VENCIDO' && st.source === 'frecuencia';
+  const hint = daysText(st.days);
 
-  switch (key) {
+  switch (st.key) {
     case 'VENCIDO':
       return {
-        key, tone: 'fail', freqOverdue,
-        label: 'Vencido',
+        key: st.key, tone: 'fail', freqOverdue, days: st.days,
+        label: freqOverdue ? 'Vencido (frecuencia)' : 'Vencido',
         hint: freqOverdue
-          ? 'La última calibración supera la frecuencia técnica'
-          : dr != null ? `Atraso de ${Math.abs(dr)} días` : null,
+          ? `${hint} · última NOTI + frecuencia (${formatShortDate(st.dueIso)})`
+          : hint,
       };
     case 'PROXIMO_7':
-      return {
-        key, tone: 'warn', freqOverdue,
-        label: 'Próximo a vencer',
-        hint: dr != null ? `Vence en ${dr} días` : null,
-      };
+      return { key: st.key, tone: 'warn', freqOverdue, days: st.days, label: 'Próximo a vencer', hint };
     case 'VIGENTE':
     case 'NUNCA_CALIBRADO': // Sprint 41: sin OT abierta = al día
-      return {
-        key, tone: 'pass', freqOverdue,
-        label: 'Vigente',
-        hint: dr != null && key === 'VIGENTE' ? `Vence en ${dr} días` : null,
-      };
+      return { key: st.key, tone: 'pass', freqOverdue, days: st.days, label: 'Vigente', hint };
     default:
-      return { key: key || 'PENDIENTE', label: 'Pendiente', tone: 'neutral', hint: null, freqOverdue };
+      return { key: st.key || 'PENDIENTE', label: 'Pendiente', tone: 'neutral', hint: null, freqOverdue, days: null };
   }
 }
 

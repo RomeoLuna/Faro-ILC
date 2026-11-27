@@ -16,6 +16,7 @@
 
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import PositionsTableClient from './PositionsTableClient';
+import { withFaroStatusAll } from '@/lib/posStatus';
 
 const SECTION_META = {
   envasado:   { label: 'Sección Envasado',   short: 'envasado'   },
@@ -32,7 +33,6 @@ export default async function BacklogPanel({ section }) {
     .select('*')
     .eq('section', section)
     .eq('active', true)
-    .in('status', ['VENCIDO', 'PROXIMO_7'])
     .order('pos_mtto', { ascending: true });
 
   if (error) {
@@ -45,7 +45,10 @@ export default async function BacklogPanel({ section }) {
     );
   }
 
-  const rows = positions || [];
+  // Sprint 50: el backlog usa la MISMA regla que el Faro (lib/posStatus),
+  // así incluye también las vencidas por frecuencia sin OT próxima.
+  const rows = withFaroStatusAll(positions || [])
+    .filter((p) => p.status === 'VENCIDO' || p.status === 'PROXIMO_7');
 
   // KPIs específicos del backlog
   const total      = rows.length;
@@ -53,8 +56,8 @@ export default async function BacklogPanel({ section }) {
   const proximos7  = rows.filter((p) => p.status === 'PROXIMO_7').length;
 
   const delays = rows
-    .filter((p) => p.status === 'VENCIDO' && p.days_remaining != null)
-    .map((p) => Math.abs(p.days_remaining));
+    .filter((p) => p.status === 'VENCIDO' && p._faro?.days != null && p._faro.days < 0)
+    .map((p) => Math.abs(p._faro.days));
   const avgDelay = delays.length
     ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length)
     : 0;

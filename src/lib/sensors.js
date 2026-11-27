@@ -25,6 +25,7 @@ export const SENSOR_TYPES = [
   { id: 'pH/ORP',           label: 'pH/ORP',            units: ['pH'] },
   { id: 'Medidor de Flujo', label: 'Medidor de Flujo',  units: ['m³', 'hL', 'Kg'] },
   { id: 'Peso',             label: 'Peso',              units: ['Kg', 'Lb'] },
+  { id: 'Posición',         label: 'Posición',          units: ['mm'] },
 ];
 
 /**
