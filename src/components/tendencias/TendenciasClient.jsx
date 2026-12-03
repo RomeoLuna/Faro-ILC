@@ -17,6 +17,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { maToFisico } from '@/lib/calibration';
+import { getDefaultTolerance } from '@/lib/sensors';
 
 const MESES_CORTOS = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
 
@@ -316,7 +317,7 @@ function PosTendenciaPanel({ pos }) {
       globalAvg,
       passCount,
       complianceRate: events.length ? Math.round((passCount / events.length) * 100) : 0,
-      tolerance: Number(last.tolerance_pct ?? pos.tolerance_pct ?? 0.5),
+      tolerance: Number(last.tolerance_pct ?? getDefaultTolerance(last.sensor_type || pos.sensor_type)),
     };
   }, [events, pos.tolerance_pct]);
 
@@ -492,7 +493,7 @@ function PosTendenciaPanel({ pos }) {
                         <td className="px-3 py-2.5 font-semibold text-neutral-800">{formatDate(ev.performed_at)}</td>
                         <td className="px-3 py-2.5 text-neutral-600">{ev.sensor_type || '—'}</td>
                         <td className="px-3 py-2.5 text-right font-mono">{prom.toFixed(2)}%</td>
-                        <td className={`px-3 py-2.5 text-right font-mono font-bold ${maxE > (ev.tolerance_pct ?? 0.5) ? 'text-brand-fail' : 'text-neutral-700'}`}>
+                        <td className={`px-3 py-2.5 text-right font-mono font-bold ${maxE > (ev.tolerance_pct ?? getDefaultTolerance(ev.sensor_type)) ? 'text-brand-fail' : 'text-neutral-700'}`}>
                           {maxE.toFixed(2)}%
                         </td>
                         <td className="px-3 py-2.5 text-center">

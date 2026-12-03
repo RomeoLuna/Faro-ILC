@@ -21,6 +21,7 @@
 import { revalidatePath } from 'next/cache';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getCurrentUserWithProfile, canSignCalibration } from '@/lib/auth';
+import { evaluarElementoVerificacion, resultadoVerificacion } from '@/lib/calibration';
 
 /**
  * @param {object} payload
@@ -489,9 +490,11 @@ export async function saveVerification(payload) {
   }
 
   const elements = Array.isArray(payload.elements) ? payload.elements : [];
-  const validElements = elements.filter(
-    (e) => e && e.nombre?.trim() && e.tipo && e.valor !== '' && e.valor != null
-  );
+  // Sprint 53: cada elemento se evalúa contra su referencia y tolerancia
+  // (se recalcula aquí, no se confía en lo que mande el navegador).
+  const validElements = elements
+    .filter((e) => e && e.nombre?.trim() && e.tipo && e.valor !== '' && e.valor != null)
+    .map(evaluarElementoVerificacion);
   if (validElements.length < 1) {
     return { ok: false, error: 'Se necesita al menos 1 elemento verificado completo (nombre, tipo y valor).' };
   }
@@ -516,7 +519,7 @@ export async function saveVerification(payload) {
       position_id:           payload.position_id,
       source:                'verification',
       sap_wo:                payload.sap_wo || null,
-      result:                'PASS',
+      result:                resultadoVerificacion(validElements),   // Sprint 53
       performed_at:          new Date(payload.performed_at).toISOString(),
       performed_by:          null,
       technician_name:       payload.technician_name || null,

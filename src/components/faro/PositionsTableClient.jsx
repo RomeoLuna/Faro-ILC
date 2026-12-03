@@ -9,7 +9,7 @@
 //   • Filtros en cascada Área → Sub-área.
 //   • SapDateCell genérico para las 4 columnas de fechas SAP.
 //
-// Sprint 50: la regla de estado vive en lib/posStatus (computeFaroStatus).
+// Sprint 52: la regla de estado vive en lib/posStatus (computeFaroStatus).
 //   Orden por defecto = urgencia (más atrasado → vence más lejos) y cada
 //   fila muestra los días ("Vencido hace N días" / "Vence en N días").
 //
@@ -92,7 +92,11 @@ function statusBadgeProps(status, faro, lastSapDateExtrema) {
         days:  dt,
         daysCls: 'text-brand-fail font-bold',
         hint:  freqOverdue
-          ? `Sin OT próxima en SAP · NOTI + frec. venció ${formatShortDate(faro.dueIso)}`
+          ? (faro.sapIso
+              ? `NOTI + frecuencia venció ${formatShortDate(faro.dueIso)} (la OT SAP dice ${formatShortDate(faro.sapIso)})`
+              : `Sin OT próxima en SAP · NOTI + frecuencia venció ${formatShortDate(faro.dueIso)}`)
+          : faro?.source === 'plan'
+          ? `Fecha del plan SAP (IP24): ${formatShortDate(faro.dueIso)}`
           : faro?.dueIso ? `OT SAP del ${formatShortDate(faro.dueIso)} sin cerrar` : null,
       };
     case 'PROXIMO_7':
@@ -102,7 +106,9 @@ function statusBadgeProps(status, faro, lastSapDateExtrema) {
         label: 'Próximo a vencer',
         days:  dt,
         daysCls: 'text-amber-700 font-bold',
-        hint:  faro?.source === 'frecuencia' ? 'Sin OT próxima en SAP (NOTI + frecuencia)' : null,
+        hint:  faro?.source === 'frecuencia'
+          ? (faro.sapIso ? 'Por frecuencia (NOTI + frecuencia)' : 'Sin OT próxima en SAP (NOTI + frecuencia)')
+          : faro?.source === 'plan' ? 'Fecha del plan SAP (IP24)' : null,
       };
     case 'VIGENTE':
     case 'NUNCA_CALIBRADO':
@@ -204,10 +210,18 @@ function StatusBadge({ status, faro, lastSapDateExtrema }) {
       {badge.hint && (
         <span className="text-[10.5px] text-neutral-500 italic px-1 leading-snug">{badge.hint}</span>
       )}
+      {faro?.rescheduled && (
+        <span
+          className="text-[10.5px] text-sky-700 px-1 leading-snug"
+          title="La fecha de la orden (Fe.inic.extrema, IW37N) no coincide con la fecha planificada del plan (IP24). Alguien reprogramó la orden; el Faro usa la fecha del plan."
+        >
+          ↻ OT reprogramada: plan {formatShortDate(faro.planIso)} → orden {formatShortDate(faro.sapIso)}
+        </span>
+      )}
       {faro?.freqExceeded && (
         <span
           className="text-[10.5px] text-amber-700 px-1 leading-snug"
-          title="La última NOTI + la frecuencia configurada ya pasó, pero SAP tiene la próxima OT programada más adelante. Revisar la frecuencia de la POS o adelantar la OT."
+          title="La última NOTI + la frecuencia configurada ya pasó, pero el plan SAP (IP24) programó la próxima más adelante. Revisar la frecuencia de la POS o el plan."
         >
           ⚠ Frecuencia superada el {formatShortDate(faro.freqDueIso)}
         </span>

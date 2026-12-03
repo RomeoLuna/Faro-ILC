@@ -16,7 +16,7 @@
 
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import PositionsTableClient from './PositionsTableClient';
-import { withFaroStatusAll } from '@/lib/posStatus';
+import { withFaroStatusAll, attachPlanDates } from '@/lib/posStatus';
 
 const SECTION_META = {
   envasado:   { label: 'Sección Envasado',   short: 'envasado'   },
@@ -47,7 +47,7 @@ export default async function BacklogPanel({ section }) {
 
   // Sprint 50: el backlog usa la MISMA regla que el Faro (lib/posStatus),
   // así incluye también las vencidas por frecuencia sin OT próxima.
-  const rows = withFaroStatusAll(positions || [])
+  const rows = withFaroStatusAll(await attachPlanDates(supabase, positions || []))
     .filter((p) => p.status === 'VENCIDO' || p.status === 'PROXIMO_7');
 
   // KPIs específicos del backlog

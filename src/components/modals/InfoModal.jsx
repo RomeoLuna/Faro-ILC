@@ -11,6 +11,7 @@
 // =========================================================================
 
 import { useEffect, useState } from 'react';
+import { getDefaultTolerance } from '@/lib/sensors';
 import { withFaroStatus, describePosStatus, formatShortDate } from '@/lib/posStatus';
 
 // Helper local: formateo de fecha ISO → "DD Mes YYYY"
@@ -121,7 +122,8 @@ export default function InfoModal() {
               <Field label="Plan MTTO"     value={p.maintenance_plan || '—'} />
               <Field label="Frecuencia"    value={p.frequency_label || '—'} />
               <Field label="Tipo sensor"   value={p.sensor_type || '—'} />
-              <Field label="Tolerancia"    value={p.tolerance_pct != null ? `±${p.tolerance_pct}%` : '—'} />
+              {/* Sprint 53: tolerancia sugerida según el tipo de sensor */}
+              <Field label="Tolerancia"    value={`±${getDefaultTolerance(p.sensor_type)}% del span`} />
             </FieldGrid>
           </Section>
 

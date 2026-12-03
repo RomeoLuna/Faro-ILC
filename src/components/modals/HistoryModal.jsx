@@ -28,6 +28,7 @@ import {
   inferModoFromPoints,
 } from '@/lib/pdf-download';
 import { SUPERVISORS } from '@/lib/supervisors';
+import { getDefaultTolerance } from '@/lib/sensors';
 
 export default function HistoryModal() {
   const [open, setOpen]         = useState(false);
@@ -105,7 +106,7 @@ export default function HistoryModal() {
           signature: ev.supervisor_signature,
         },
         performedAt: ev.performed_at,
-        tolerance:   ev.tolerance_pct ?? 0.5,
+        tolerance:   ev.tolerance_pct ?? getDefaultTolerance(ev.sensor_type),
       });
     } catch (pdfError) {
       console.error('[HistoryModal] PDF regeneration failed:', pdfError);

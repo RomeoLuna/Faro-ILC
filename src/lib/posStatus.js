@@ -8,17 +8,20 @@
 // frecuencia y las barras no), por eso los KPIs decían 6 vencidos y la
 // gráfica 0.
 //
-// REGLA (Sprint 50):
-//   1. Si la POS tiene próxima OT programada en SAP (next_sap_date):
-//        manda SAP. Vence en esa fecha.
-//        • Si además la última NOTI + frecuencia ya pasó, NO se marca
-//          vencida: se deja un aviso "frecuencia superada" para revisar
-//          la frecuencia configurada o adelantar la OT.
-//   2. Si NO hay próxima OT en SAP:
-//        vence en última NOTI + frecuencia (frecuencia técnica).
-//        • pasada esa fecha → VENCIDO (frecuencia)
-//        • dentro de 7 días → PROXIMO_7
-//   3. Sin próxima OT ni frecuencia/NOTI → se respeta la vista.
+// REGLA (Sprint 52 — corrige Sprint 50, que escondía vencidos):
+//   1. Hay próxima OT en SAP y se conoce su FECHA PLANIFICADA del plan
+//      (IP24 "Fecha planificada", llega como fe_planif con el cruce de
+//      Herramientas CSV):
+//        vence en la fecha del plan. Mover la fecha de la orden (Fe.inic.
+//        extrema) en IW32 NO esconde el atraso. Si plan ≠ orden se marca
+//        "OT reprogramada". Si además la frecuencia ya se superó, aviso.
+//   2. Hay próxima OT pero NO se conoce la fecha del plan:
+//        vence en la fecha MÁS TEMPRANA entre la orden SAP y
+//        (última NOTI + frecuencia). Es decir, si la frecuencia técnica ya
+//        pasó → VENCIDO (frecuencia), aunque la orden diga 30 Nov.
+//   3. Sin próxima OT: última NOTI + frecuencia.
+//   4. Sin datos para calcular: lo que diga la vista.
+//   PROXIMO_7 = vence dentro de 7 días (o la vista ya lo dice).
 //
 // Los días se calculan con la fecha de HOY en El Salvador, igual en el
 // servidor (Netlify corre en UTC) y en el navegador.
@@ -117,34 +120,94 @@ export function isFreqOverdue(lastNotiDate, frequencyMonths) {
  */
 export function computeFaroStatus(p, today = todayDayNumber()) {
   const viewStatus = p?._viewStatus ?? p?.status ?? null;
-  const fDue = freqDueIso(p?.last_noti_date, p?.frequency_months);
-  const fDays = fDue ? dayNumberFromIso(fDue) - today : null;
-  const sapDay = dayNumberFromIso(p?.next_sap_date);
+  const fDue  = freqDueIso(p?.last_noti_date, p?.frequency_months);
+  const fDay  = fDue ? dayNumberFromIso(fDue) : null;
+  const sapIso  = p?.next_sap_date ? String(p.next_sap_date).slice(0, 10) : null;
+  const sapDay  = dayNumberFromIso(sapIso);
+  const planIso = p?.next_plan_date ? String(p.next_plan_date).slice(0, 10) : null;
+  const planDay = sapDay != null ? dayNumberFromIso(planIso) : null;
 
-  // 1) Hay próxima OT en SAP → manda SAP
-  if (sapDay != null) {
-    const days = sapDay - today;
-    let key;
-    if (days < 0 || viewStatus === 'VENCIDO') key = 'VENCIDO';
-    else if (days <= PROXIMO_DIAS || viewStatus === 'PROXIMO_7') key = 'PROXIMO_7';
-    else key = 'VIGENTE';
+  const keyFor = (days, allowViewProx) =>
+    days < 0 ? 'VENCIDO'
+    : days <= PROXIMO_DIAS || (allowViewProx && viewStatus === 'PROXIMO_7') ? 'PROXIMO_7'
+    : 'VIGENTE';
+
+  const base = {
+    freqDueIso: fDue,
+    sapIso,
+    planIso: planDay != null ? planIso : null,
+    rescheduled: planDay != null && sapDay != null && planDay !== sapDay,
+  };
+
+  // 1) OT abierta con fecha del plan (IP24) conocida → manda el plan
+  if (planDay != null) {
+    const days = planDay - today;
+    let key = keyFor(days, false);
+    if (viewStatus === 'VENCIDO') key = 'VENCIDO';
     return {
-      key, source: 'sap',
-      dueIso: String(p.next_sap_date).slice(0, 10),
-      days,
-      freqDueIso: fDue,
-      freqExceeded: fDays != null && fDays < 0,
+      ...base, key, source: 'plan', dueIso: planIso, days,
+      freqExceeded: fDay != null && fDay < today && key !== 'VENCIDO',
     };
   }
 
-  // 2) Sin próxima OT → frecuencia técnica
-  if (fDue) {
-    const key = fDays < 0 ? 'VENCIDO' : fDays <= PROXIMO_DIAS ? 'PROXIMO_7' : 'VIGENTE';
-    return { key, source: 'frecuencia', dueIso: fDue, days: fDays, freqDueIso: fDue, freqExceeded: false };
+  // 2) OT abierta sin fecha del plan → la más temprana (orden vs frecuencia)
+  if (sapDay != null) {
+    const useFreq = fDay != null && fDay < sapDay;
+    const dueDay = useFreq ? fDay : sapDay;
+    const days = dueDay - today;
+    let key = keyFor(days, !useFreq);
+    if (viewStatus === 'VENCIDO') key = 'VENCIDO';
+    return {
+      ...base, key,
+      source: useFreq ? 'frecuencia' : 'sap',
+      dueIso: useFreq ? fDue : sapIso,
+      days,
+      freqExceeded: false,
+    };
   }
 
-  // 3) Sin datos para calcular → lo que diga la vista
-  return { key: viewStatus, source: 'vista', dueIso: null, days: null, freqDueIso: null, freqExceeded: false };
+  // 3) Sin OT próxima → frecuencia técnica
+  if (fDue) {
+    const days = fDay - today;
+    return { ...base, key: keyFor(days, false), source: 'frecuencia', dueIso: fDue, days, freqExceeded: false };
+  }
+
+  // 4) Sin datos → la vista
+  return { ...base, key: viewStatus, source: 'vista', dueIso: null, days: null, freqExceeded: false };
+}
+
+// ─── Fecha planificada (IP24) de la OT abierta ──────────────────────────
+// La vista no la trae: se toma de sap_work_orders.fe_planif por número de
+// OT (sap_open_wo). Si falla o no hay datos, se sigue con la regla 2.
+export async function attachPlanDates(supabase, rows) {
+  const list = rows || [];
+  const wos = [...new Set(list.map((r) => r?.sap_open_wo).filter(Boolean).map(String))];
+  if (!wos.length) return list;
+  const map = new Map();
+  try {
+    for (let i = 0; i < wos.length; i += 150) {
+      const chunk = wos.slice(i, i + 150);
+      const { data, error } = await supabase
+        .from('sap_work_orders')
+        .select('wo_number, fe_planif')
+        .in('wo_number', chunk);
+      if (error) {
+        console.warn('[posStatus] fe_planif:', error.message);
+        return list;
+      }
+      (data || []).forEach((d) => {
+        if (d.fe_planif) map.set(String(d.wo_number), String(d.fe_planif).slice(0, 10));
+      });
+    }
+  } catch (e) {
+    console.warn('[posStatus] fe_planif:', e?.message);
+    return list;
+  }
+  return list.map((r) =>
+    r && r.sap_open_wo && map.has(String(r.sap_open_wo))
+      ? { ...r, next_plan_date: map.get(String(r.sap_open_wo)) }
+      : r
+  );
 }
 
 /**

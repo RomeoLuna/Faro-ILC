@@ -19,7 +19,7 @@ export const dynamic = 'force-dynamic';
 
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { notFound } from 'next/navigation';
-import { parseLocalDate } from '@/lib/posStatus';
+import { parseLocalDate, attachPlanDates } from '@/lib/posStatus';
 import { effectiveRecord } from '@/lib/labelRecord';
 
 const MESES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
@@ -77,7 +77,7 @@ export default async function QrPage({ params }) {
     const [posRes, evRes, sibRes] = await Promise.all([
       supabase
         .from('maintenance_positions_view')
-        .select('id, pos_mtto, equipment_name, description, area, sub_area, section, sensor_type, frequency_label, frequency_months, status, days_remaining, last_noti_date, last_noti_wo, next_sap_date')
+        .select('id, pos_mtto, equipment_name, description, area, sub_area, section, sensor_type, frequency_label, frequency_months, status, days_remaining, last_noti_date, last_noti_wo, next_sap_date, sap_open_wo')
         .eq('id', label.pos_id)
         .maybeSingle(),
       supabase
@@ -96,7 +96,7 @@ export default async function QrPage({ params }) {
     ]);
     if (posRes.error) console.error('[QrPage] POS:', posRes.error);
     if (evRes.error)  console.error('[QrPage] eventos:', evRes.error);
-    pos       = posRes.data || null;
+    pos       = posRes.data ? (await attachPlanDates(supabase, [posRes.data]))[0] : null;
     lastEvent = evRes.data?.[0] || null;
     siblings  = sibRes.data || [];
   }

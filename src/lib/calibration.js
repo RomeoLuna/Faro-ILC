@@ -6,6 +6,8 @@
 // No depende del DOM ni de React, por lo que es testeable en aislamiento.
 // =========================================================================
 
+import { getDefaultVerifyTolerance } from './sensors';
+
 /** Span del lazo de corriente (4-20 mA → 16 mA). */
 export const SPAN_LOOP = 16;
 
@@ -164,17 +166,53 @@ export function calcularPunto({
 
 /**
  * Determina el resultado global del evento a partir de los puntos.
+ *   - Si alguno FAIL → FAIL (aunque falten puntos — Sprint 53)
  *   - Si todos PASS → PASS
- *   - Si alguno FAIL → FAIL
  *   - Si alguno está en el filo (>=80% de la tolerancia) → PASS_LIMITE
  *   - Si faltan datos → PENDING
  */
 export function resolverResultadoGlobal(puntos, tolerancia = TOLERANCIA_DEFAULT) {
   if (!puntos || puntos.length === 0) return 'PENDING';
-  if (puntos.some((p) => p.result == null)) return 'PENDING';
+  // Sprint 53: un punto fuera de tolerancia ya hace FAIL aunque falten
+  // puntos por llenar (antes salía PENDIENTE con puntos en FAIL).
   if (puntos.some((p) => p.result === 'FAIL')) return 'FAIL';
+  if (puntos.some((p) => p.result == null)) return 'PENDING';
   const limite = puntos.some(
     (p) => p.errorPct != null && Math.abs(p.errorPct) >= 0.8 * tolerancia
   );
   return limite ? 'PASS_LIMITE' : 'PASS';
+}
+
+// =========================================================================
+// VERIFICACIÓN (Sprint 53)
+// -------------------------------------------------------------------------
+// Cada elemento verificado puede llevar un VALOR DE REFERENCIA (patrón) y
+// una tolerancia (±%). La tolerancia por defecto es la de verificación del
+// tipo de sensor (verifyTolerancePct en lib/sensors.js). En verificación no hay rango, así que el error se
+// calcula sobre el valor de referencia (% de la lectura):
+//   error % = (valor − referencia) / |referencia| × 100
+// Sin referencia (o referencia = 0) el elemento queda sin criterio
+// (resultado null) y no afecta el resultado global.
+// =========================================================================
+export function evaluarElementoVerificacion(el) {
+  const out = { ...el, error_pct: null, resultado: null };
+  const refRaw = el?.referencia;
+  if (refRaw === '' || refRaw == null) return out;
+  const ref = Number(refRaw);
+  const valor = Number(el?.valor);
+  if (!Number.isFinite(ref) || !Number.isFinite(valor) || ref === 0) return out;
+  const tolIn = Number(el?.tolerancia);
+  const tol = Number.isFinite(tolIn) && tolIn > 0 ? tolIn : getDefaultVerifyTolerance(el?.tipo);
+  const errorPct = ((valor - ref) / Math.abs(ref)) * 100;
+  return {
+    ...out,
+    tolerancia: tol,
+    error_pct: Math.round(errorPct * 100) / 100,
+    resultado: Math.abs(errorPct) <= tol ? 'PASS' : 'FAIL',
+  };
+}
+
+/** FAIL si algún elemento con referencia está fuera de tolerancia. */
+export function resultadoVerificacion(elements) {
+  return (elements || []).some((e) => e?.resultado === 'FAIL') ? 'FAIL' : 'PASS';
 }

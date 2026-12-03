@@ -408,15 +408,13 @@ export function validateAndMap(rows, headers) {
       return;
     }
 
-    valid.push({
-      pos_mtto,
-      wo_number,
-      planned_date,
-      status,
-      short_text,
-      fe_planif,
-      fecha_cierre,
-    });
+    // Sprint 52: si el CSV NO trae la columna (IW37N directo, sin cruce
+    // IP24) no se manda la llave → el upsert no borra la fecha que ya
+    // estaba guardada de una carga anterior con cruce.
+    const row = { pos_mtto, wo_number, planned_date, status, short_text };
+    if (idx[COLUMN_MAP.fe_planif] !== undefined)    row.fe_planif = fe_planif;
+    if (idx[COLUMN_MAP.fecha_cierre] !== undefined) row.fecha_cierre = fecha_cierre;
+    valid.push(row);
   });
 
   // Sprint 55: exportar el formato detectado para que la UI lo muestre

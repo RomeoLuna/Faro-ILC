@@ -30,7 +30,7 @@ import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import CalibrationGrid from './CalibrationGrid';
 import { saveCalibrationEvent } from './actions';
 import { SUPERVISORS as HARDCODED_SUPERVISORS, getSupervisorById as getHardcodedSupervisorById } from '@/lib/supervisors';
-import { SENSOR_TYPES, getUnitsForSensor } from '@/lib/sensors';
+import { SENSOR_TYPES, getUnitsForSensor, getDefaultTolerance } from '@/lib/sensors';
 import { generateAndDownloadCertificate, roleLabel } from '@/lib/pdf-download';
 
 // Sprint 35: patrón_selection_id puede ser
@@ -81,7 +81,7 @@ const INITIAL_FORM = {
   puntos_n:                5,       // N puntos canónicos (2..5). Default 5.
   performed_at:            '',      // fecha de calibración (YYYY-MM-DD)
   // Sprint 44: tolerancia editable global (aplica a todos los puntos)
-  tolerance_pct:           0.5,
+  tolerance_pct:           getDefaultTolerance('Temperatura'),   // Sprint 53: por tipo
 };
 
 export default function CalibrationModal() {
@@ -144,7 +144,9 @@ export default function CalibrationModal() {
         range_min:     p.range_min ?? '',
         range_max:     p.range_max ?? '',
         performed_at:  todayIso(),   // Sprint 42
-        tolerance_pct: p.tolerance_pct ?? 0.5,   // Sprint 44: seed con la de la POS
+        // Sprint 53: tolerancia sugerida según el tipo de sensor (holgada
+        // pero defendible, ver lib/sensors.js). Editable en el form.
+        tolerance_pct: getDefaultTolerance(p.sensor_type || 'Temperatura'),
         unit:         p.unit || '',
       });
       setGrid({ points: [], globalResult: 'PENDING' });
@@ -244,7 +246,8 @@ export default function CalibrationModal() {
     setForm((prev) => {
       const allowed = getUnitsForSensor(newSensor);
       const keepUnit = allowed.includes(prev.unit) ? prev.unit : '';
-      return { ...prev, sensor_type: newSensor, unit: keepUnit };
+      // Sprint 53: al cambiar de tipo, se carga su tolerancia sugerida
+      return { ...prev, sensor_type: newSensor, unit: keepUnit, tolerance_pct: getDefaultTolerance(newSensor) };
     });
   }
 
@@ -329,7 +332,7 @@ export default function CalibrationModal() {
           // de generar el PDF), ignorando la fecha elegida en el campo
           // "Fecha de calibración". Ahora usa esa fecha.
           performedAt: performedAtIso(form.performed_at),
-          tolerance: Number(form.tolerance_pct) || 0.5,
+          tolerance: Number(form.tolerance_pct) || getDefaultTolerance(form.sensor_type),
         });
       } catch (pdfError) {
         console.error('[CalibrationModal] PDF generation failed (standalone):', pdfError);
@@ -359,7 +362,7 @@ export default function CalibrationModal() {
       range_min:       Number(form.range_min),
       range_max:       Number(form.range_max),
       unit:            form.unit || null,
-      tolerance_pct:   Number(form.tolerance_pct) || 0.5,   // Sprint 44: editable
+      tolerance_pct:   Number(form.tolerance_pct) || getDefaultTolerance(form.sensor_type),   // Sprint 44: editable
       observations:    form.observations || null,
       supervisor_name:      supervisor.name,
       supervisor_signature: supervisor.signature, // puede ser null para Roberto/Dubla
@@ -404,7 +407,7 @@ export default function CalibrationModal() {
         // FIX: mismo problema que en el modo standalone — el PDF guardado
         // también ignoraba la fecha elegida en "Fecha de calibración".
         performedAt: performedAtIso(form.performed_at),
-        tolerance: Number(form.tolerance_pct) || 0.5,   // Sprint 44: usa la del form
+        tolerance: Number(form.tolerance_pct) || getDefaultTolerance(form.sensor_type),   // Sprint 44: usa la del form
       });
     } catch (pdfError) {
       console.error('[CalibrationModal] PDF generation failed:', pdfError);
@@ -420,7 +423,7 @@ export default function CalibrationModal() {
   }
 
   // Sprint 44: tolerancia editable en el form (aplica a todos los puntos)
-  const tolerance = Number(form.tolerance_pct) || 0.5;
+  const tolerance = Number(form.tolerance_pct) || getDefaultTolerance(form.sensor_type);
 
   return (
     <div
@@ -782,7 +785,17 @@ export default function CalibrationModal() {
                 <span className="text-[13px] font-bold text-neutral-500 shrink-0">±%</span>
               </div>
               <div className="mt-1.5 text-[10.5px] text-neutral-500">
-                Se aplica a los {form.puntos_n === 2 ? 3 : form.puntos_n === 3 ? 5 : form.puntos_n === 4 ? 7 : 9} puntos.
+                Se aplica a los {form.puntos_n === 2 ? 3 : form.puntos_n === 3 ? 5 : form.puntos_n === 4 ? 7 : 9} puntos · % del span.
+                {Number(form.tolerance_pct) !== getDefaultTolerance(form.sensor_type) && (
+                  <button
+                    type="button"
+                    onClick={() => setField('tolerance_pct', getDefaultTolerance(form.sensor_type))}
+                    disabled={!canSign}
+                    className="ml-1 text-amber-700 font-semibold hover:underline disabled:opacity-40"
+                  >
+                    Usar sugerida para {form.sensor_type} (±{getDefaultTolerance(form.sensor_type)}%)
+                  </button>
+                )}
               </div>
             </div>
           </div>

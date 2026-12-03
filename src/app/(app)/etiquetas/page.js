@@ -36,6 +36,7 @@
 export const dynamic = 'force-dynamic';
 
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { attachPlanDates } from '@/lib/posStatus';
 import EtiquetasClient from '@/components/etiquetas/EtiquetasClient';
 
 export default async function EtiquetasPage() {
@@ -77,7 +78,7 @@ export default async function EtiquetasPage() {
             id, pos_mtto, equipment_name, description,
             area, sub_area, section, sensor_type,
             frequency_months, status, days_remaining,
-            last_noti_date, last_noti_wo, next_sap_date
+            last_noti_date, last_noti_wo, next_sap_date, sap_open_wo
           `)
           .eq('active', true)
           .order('pos_mtto', { ascending: true })
@@ -94,7 +95,9 @@ export default async function EtiquetasPage() {
     if (posRes.error)   console.error('[EtiquetasPage] error cargando POS:', posRes.error);
     if (extraRes.error) console.error('[EtiquetasPage] error cargando tag/ubicación:', extraRes.error);
     const extraById = new Map((extraRes.data || []).map((e) => [e.id, e]));
-    positions = (posRes.data || []).map((p) => ({
+    // Sprint 52: fecha del plan (IP24) para el mismo estado que el Faro
+    const posWithPlan = await attachPlanDates(supabase, posRes.data || []);
+    positions = posWithPlan.map((p) => ({
       ...p,
       tag:               extraById.get(p.id)?.tag || null,
       ubicacion_tecnica: extraById.get(p.id)?.ubicacion_tecnica || null,

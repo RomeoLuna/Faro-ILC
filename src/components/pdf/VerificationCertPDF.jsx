@@ -83,11 +83,22 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0.5, borderBottomColor: COLORS.border, borderBottomStyle: 'solid',
     paddingTop: 3, paddingBottom: 3, fontSize: 8,
   },
-  cElemento: { width: '28%', paddingLeft: 6 },
-  cTipo:     { width: '20%' },
-  cUnidad:   { width: '12%', textAlign: 'center' },
-  cValor:    { width: '14%', textAlign: 'center', fontFamily: 'Helvetica-Bold' },
-  cObs:      { width: '26%', paddingRight: 6 },
+  cElemento: { width: '22%', paddingLeft: 6 },
+  cTipo:     { width: '13%' },
+  cUnidad:   { width: '8%', textAlign: 'center' },
+  cValor:    { width: '9%', textAlign: 'center', fontFamily: 'Helvetica-Bold' },
+  cRef:      { width: '9%', textAlign: 'center' },
+  cTol:      { width: '7%', textAlign: 'center' },
+  cErr:      { width: '8%', textAlign: 'center' },
+  cRes:      { width: '8%', textAlign: 'center', fontFamily: 'Helvetica-Bold' },
+  cObs:      { width: '16%', paddingRight: 6 },
+  globalBox: {
+    flexDirection: 'row', alignItems: 'center', marginTop: 6, paddingTop: 5, paddingBottom: 5, paddingLeft: 8,
+    borderWidth: 1, borderColor: COLORS.border, borderStyle: 'solid',
+  },
+  globalLabel: { fontSize: 8, fontFamily: 'Helvetica-Bold', color: COLORS.textMuted, marginRight: 8 },
+  globalValue: { fontSize: 12, fontFamily: 'Helvetica-Bold' },
+  criterio:    { fontSize: 7, color: COLORS.textMuted, marginTop: 3 },
 
   obsBox: { fontSize: 9, minHeight: 30, color: COLORS.ink },
 
@@ -200,7 +211,11 @@ export default function VerificationCertPDF({
             <Text style={styles.cElemento}>Elemento</Text>
             <Text style={styles.cTipo}>Tipo</Text>
             <Text style={styles.cUnidad}>Unidad</Text>
-            <Text style={styles.cValor}>Valor</Text>
+            <Text style={styles.cValor}>Lectura</Text>
+            <Text style={styles.cRef}>Ref.</Text>
+            <Text style={styles.cTol}>Tol. ±%</Text>
+            <Text style={styles.cErr}>Error %</Text>
+            <Text style={styles.cRes}>Result.</Text>
             <Text style={styles.cObs}>Observación</Text>
           </View>
           {elements.map((el, i) => (
@@ -211,9 +226,27 @@ export default function VerificationCertPDF({
               <Text style={styles.cValor}>
                 {el.valor != null && el.valor !== '' ? el.valor : '—'}
               </Text>
+              <Text style={styles.cRef}>{el.referencia != null && el.referencia !== '' ? el.referencia : '—'}</Text>
+              <Text style={styles.cTol}>{el.resultado ? `±${el.tolerancia}` : '—'}</Text>
+              <Text style={styles.cErr}>{el.error_pct != null ? `${el.error_pct}%` : '—'}</Text>
+              <Text style={[styles.cRes, { color: el.resultado === 'PASS' ? COLORS.pass : el.resultado === 'FAIL' ? COLORS.fail : COLORS.textMuted }]}>
+                {el.resultado || '—'}
+              </Text>
               <Text style={styles.cObs}>{el.observacion || '—'}</Text>
             </View>
           ))}
+          {/* Sprint 53: resultado global (solo si algún elemento tiene referencia) */}
+          {elements.some((e) => e.resultado) && (
+            <View style={styles.globalBox}>
+              <Text style={styles.globalLabel}>RESULTADO GLOBAL:</Text>
+              <Text style={[styles.globalValue, { color: elements.some((e) => e.resultado === 'FAIL') ? COLORS.fail : COLORS.pass }]}>
+                {elements.some((e) => e.resultado === 'FAIL') ? 'FAIL' : 'PASS'}
+              </Text>
+            </View>
+          )}
+          <Text style={styles.criterio}>
+            Criterio: error % = (lectura − referencia) / |referencia| × 100; pasa si |error| ≤ tolerancia. Elementos sin referencia no se evalúan.
+          </Text>
         </View>
 
         {/* BLOQUE 3: COMENTARIO GENERAL */}

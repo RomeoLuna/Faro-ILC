@@ -23,7 +23,7 @@ import { usePathname } from 'next/navigation';
 import SectionSwitcher from './SectionSwitcher';
 import { useUser } from '@/components/auth/UserProvider';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
-import { withFaroStatusAll } from '@/lib/posStatus';
+import { withFaroStatusAll, attachPlanDates } from '@/lib/posStatus';
 
 // Mapas de navegación por sección. Centralizados aquí para que agregar
 // nuevas páginas sea un solo edit.
@@ -136,12 +136,14 @@ function useSectionCounts(section) {
     async function load() {
       const { data, error } = await supabase
         .from('maintenance_positions_view')
-        .select('section, status, next_sap_date, last_noti_date, frequency_months')
+        .select('section, status, next_sap_date, last_noti_date, frequency_months, sap_open_wo')
         .eq('section', section)
         .eq('active', true);
       if (cancelled) return;
       if (error || !data) { setCounts(null); return; }
-      const rows = withFaroStatusAll(data);
+      const withPlan = await attachPlanDates(supabase, data);
+      if (cancelled) return;
+      const rows = withFaroStatusAll(withPlan);
       const vencidos = rows.filter((p) => p.status === 'VENCIDO').length;
       const proximos = rows.filter((p) => p.status === 'PROXIMO_7').length;
       setCounts({ total: rows.length, vencidos, proximos });

@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { PERIODS, periodRange, inRange, periodLabel } from '@/lib/periodRange';
-import { withFaroStatusAll } from '@/lib/posStatus';
+import { withFaroStatusAll, attachPlanDates } from '@/lib/posStatus';
 
 function bucketOf(status) {
   if (status === 'VENCIDO')                                return 'rojo';
@@ -59,10 +59,13 @@ export default function SubAreaComplianceBars({ positions, section, period, setP
       const supabase = createSupabaseBrowserClient();
       const { data } = await supabase
         .from('maintenance_positions_view')
-        .select('pos_mtto, area_name, area, sub_area, section, status, next_sap_date, last_noti_date, frequency_months')
+        .select('pos_mtto, area_name, area, sub_area, section, status, next_sap_date, last_noti_date, frequency_months, sap_open_wo')
         .eq('active', true);
       // Sprint 50: mismo estado efectivo que la tabla y los KPIs.
-      if (!cancelled && data) setPlantaAll(withFaroStatusAll(data));
+      if (!cancelled && data) {
+        const withPlan = await attachPlanDates(supabase, data);
+        if (!cancelled) setPlantaAll(withFaroStatusAll(withPlan));
+      }
     })();
     return () => { cancelled = true; };
   }, []);

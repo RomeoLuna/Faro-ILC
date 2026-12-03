@@ -18,11 +18,14 @@
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser, useCanSignCalibration } from '@/components/auth/UserProvider';
-import { SENSOR_TYPES, getUnitsForSensor } from '@/lib/sensors';
+import { SENSOR_TYPES, getUnitsForSensor, getDefaultVerifyTolerance } from '@/lib/sensors';
+import { evaluarElementoVerificacion, resultadoVerificacion } from '@/lib/calibration';
 import { SUPERVISORS as HARDCODED_SUPERVISORS } from '@/lib/supervisors';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { saveVerification } from './actions';
 import { generateAndDownloadVerification } from '@/lib/pdf-download';
+
+const inputCls = 'w-full border border-neutral-300 rounded-md px-2 py-1.5 text-[12.5px] outline-none focus:ring-2 focus:ring-brand-amber disabled:bg-neutral-100';
 
 const MIN_ELEMENTS = 1; // el usuario pidió que baste con al menos 1 elemento completo
 
@@ -44,7 +47,8 @@ function performedAtIso(dateOnlyStr) {
 }
 
 function emptyElement() {
-  return { nombre: '', tipo: '', unidad: '', valor: '', observacion: '' };
+  // Sprint 53: referencia (valor patrón) + tolerancia (±% de la referencia)
+  return { nombre: '', tipo: '', unidad: '', valor: '', referencia: '', tolerancia: '', observacion: '' };
 }
 
 export default function VerificationCertModal() {
@@ -149,6 +153,8 @@ export default function VerificationCertModal() {
       if (field === 'tipo') {
         const validUnits = getUnitsForSensor(value);
         if (!validUnits.includes(row.unidad)) row.unidad = validUnits[0] || '';
+        // Sprint 53: tolerancia sugerida del tipo
+        row.tolerancia = String(getDefaultVerifyTolerance(value));
       }
       next[i] = row;
       return next;
@@ -205,7 +211,9 @@ export default function VerificationCertModal() {
             area_name:      position.area_name?.trim() || '',
           },
           form: { sap_wo: sapWo.trim(), observations: comment.trim() || null },
-          elements: elements.filter((e) => e.nombre.trim() && e.tipo && e.valor !== ''),
+          elements: elements
+            .filter((e) => e.nombre.trim() && e.tipo && e.valor !== '')
+            .map(evaluarElementoVerificacion),
           technician: { name: technicianName.trim(), role: 'Técnico de Mantenimiento' },
           supervisor: { name: supervisor.name, role: supervisor.role, signature: supervisor.signature },
           performedAt: performedAtIso(performedAt),
@@ -390,6 +398,7 @@ export default function VerificationCertModal() {
             <div className="space-y-2">
               {elements.map((el, i) => {
                 const units = getUnitsForSensor(el.tipo);
+                const ev = evaluarElementoVerificacion(el);   // Sprint 53
                 return (
                   <div key={i} className="grid grid-cols-12 gap-2 items-start bg-neutral-50 border border-neutral-200 rounded-lg p-2.5">
                     <div className="col-span-3">
@@ -398,15 +407,15 @@ export default function VerificationCertModal() {
                         onChange={(e) => updateElement(i, 'nombre', e.target.value)}
                         placeholder="Elemento (ej. Manómetro línea 2)"
                         disabled={!canSign}
-                        className="w-full border border-neutral-300 rounded-md px-2 py-1.5 text-[12.5px] outline-none focus:ring-2 focus:ring-brand-amber disabled:bg-neutral-100"
+                        className={inputCls}
                       />
                     </div>
-                    <div className="col-span-3">
+                    <div className="col-span-2">
                       <select
                         value={el.tipo}
                         onChange={(e) => updateElement(i, 'tipo', e.target.value)}
                         disabled={!canSign}
-                        className="w-full border border-neutral-300 rounded-md px-2 py-1.5 text-[12.5px] outline-none focus:ring-2 focus:ring-brand-amber disabled:bg-neutral-100"
+                        className={inputCls}
                       >
                         <option value="">— Tipo —</option>
                         {SENSOR_TYPES.map((s) => (
@@ -414,38 +423,74 @@ export default function VerificationCertModal() {
                         ))}
                       </select>
                     </div>
-                    <div className="col-span-2">
+                    <div className="col-span-1">
                       <select
                         value={el.unidad}
                         onChange={(e) => updateElement(i, 'unidad', e.target.value)}
                         disabled={!canSign || !el.tipo}
-                        className="w-full border border-neutral-300 rounded-md px-2 py-1.5 text-[12.5px] outline-none focus:ring-2 focus:ring-brand-amber disabled:bg-neutral-100"
+                        className={inputCls}
                       >
                         {units.map((u) => <option key={u} value={u}>{u}</option>)}
                       </select>
                     </div>
-                    <div className="col-span-2">
+                    <div className="col-span-1">
                       <input
                         type="number"
                         step="0.001"
                         value={el.valor}
                         onChange={(e) => updateElement(i, 'valor', e.target.value)}
-                        placeholder="Valor"
+                        placeholder="Lectura"
+                        title="Lectura del equipo"
                         disabled={!canSign}
-                        className="w-full border border-neutral-300 rounded-md px-2 py-1.5 text-[12.5px] outline-none focus:ring-2 focus:ring-brand-amber disabled:bg-neutral-100"
+                        className={inputCls}
                       />
                     </div>
                     <div className="col-span-1">
+                      <input
+                        type="number"
+                        step="0.001"
+                        value={el.referencia}
+                        onChange={(e) => updateElement(i, 'referencia', e.target.value)}
+                        placeholder="Ref."
+                        title="Valor de referencia (patrón). Opcional: sin referencia no se evalúa PASS/FAIL."
+                        disabled={!canSign}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="col-span-1">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.1"
+                        value={el.tolerancia}
+                        onChange={(e) => updateElement(i, 'tolerancia', e.target.value)}
+                        placeholder={el.tipo ? `±${getDefaultVerifyTolerance(el.tipo)}` : '±%'}
+                        title="Tolerancia ±% del valor de referencia"
+                        disabled={!canSign}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="col-span-2">
                       <input
                         value={el.observacion}
                         onChange={(e) => updateElement(i, 'observacion', e.target.value)}
                         placeholder="Obs."
                         disabled={!canSign}
                         title={el.observacion}
-                        className="w-full border border-neutral-300 rounded-md px-2 py-1.5 text-[12.5px] outline-none focus:ring-2 focus:ring-brand-amber disabled:bg-neutral-100"
+                        className={inputCls}
                       />
                     </div>
-                    <div className="col-span-1 flex justify-center pt-1.5">
+                    <div className="col-span-1 flex items-center justify-end gap-1.5 pt-1">
+                      {ev.resultado && (
+                        <span
+                          title={`Error ${ev.error_pct}% (tolerancia ±${ev.tolerancia}%)`}
+                          className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded ${
+                            ev.resultado === 'PASS' ? 'bg-brand-passSoft text-brand-pass' : 'bg-brand-failSoft text-brand-fail'
+                          }`}
+                        >
+                          {ev.resultado}
+                        </span>
+                      )}
                       {elements.length > MIN_ELEMENTS && (
                         <button type="button" onClick={() => removeElement(i)} disabled={!canSign}
                           className="text-neutral-400 hover:text-brand-fail text-[13px] disabled:opacity-30">
@@ -457,6 +502,28 @@ export default function VerificationCertModal() {
                 );
               })}
             </div>
+
+            {/* Sprint 53: criterio de aceptación */}
+            {(() => {
+              const evals = elements.map(evaluarElementoVerificacion);
+              const conCriterio = evals.filter((x) => x.resultado);
+              const global = resultadoVerificacion(evals);
+              return (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
+                  <span>
+                    Ref. y tolerancia son opcionales: tolerancia = ±% del valor de referencia
+                    (sugerida según el tipo). Sin referencia el elemento no se evalúa.
+                  </span>
+                  {conCriterio.length > 0 && (
+                    <span className={`ml-auto font-bold px-2 py-0.5 rounded ${
+                      global === 'PASS' ? 'bg-brand-passSoft text-brand-pass' : 'bg-brand-failSoft text-brand-fail'
+                    }`}>
+                      Resultado: {global}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div>

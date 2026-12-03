@@ -253,7 +253,7 @@ export default function CertificatePDF({
               </View>
               <View style={styles.colSpacer} />
               <View style={styles.col}>
-                <Field label="Tolerancia"   value={`± ${tolerance}%`} />
+                <Field label="Tolerancia"   value={`± ${tolerance}% del span`} />
                 <Field label="Modo entrada" value={modo === 'mA' ? 'Lectura mA' : 'Unidad física'} />
               </View>
             </View>

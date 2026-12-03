@@ -12,6 +12,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import FaroDashboardClient from '@/components/faro/FaroDashboardClient';
 import LastUpdateBadge from '@/components/faro/LastUpdateBadge';
 import { fetchLastFaroUpdate } from '@/lib/faroUpdates';
+import { attachPlanDates } from '@/lib/posStatus';
 
 export default async function CalidadPage() {
   const supabase = createSupabaseServerClient();
@@ -26,7 +27,9 @@ export default async function CalidadPage() {
     fetchLastFaroUpdate(supabase),
   ]);
 
-  const rows = positions || [];
+  // Sprint 52: fecha planificada (IP24) de la OT abierta → el vencimiento
+  // no se esconde si alguien mueve la fecha de la orden.
+  const rows = await attachPlanDates(supabase, positions || []);
 
   return (
     <section className="p-7">
